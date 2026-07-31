@@ -1,0 +1,22 @@
+{
+  "name": "expo-parakeet-stt",
+  "version": "0.1.0",
+  "description": "On-device streaming speech-to-text for Expo on iOS — NVIDIA Parakeet EOU 120M via FluidAudio, with model-side end-of-utterance detection",
+  "main": "index.ts",
+  "keywords": [
+    "expo", "react-native", "ios", "speech-to-text", "stt", "asr",
+    "parakeet", "fluidaudio", "coreml", "on-device", "streaming", "offline"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/opencore-x/expo-parakeet-stt.git"
+  },
+  "license": "MIT",
+  "peerDependencies": {
+    "expo": "*",
+    "react-native": "*"
+  },
+  "devDependencies": {
+    "@expo/config-plugins": "^10.0.0"
+  }
+}
