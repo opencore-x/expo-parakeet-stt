@@ -147,6 +147,23 @@ proportionally. This module therefore ends turns on a gap in **decoded words**, 
 flicker and is still a model signal (room tone produces no tokens, so a fan can't hold the turn
 open the way it can with an RMS threshold). Upstream: [#827](https://github.com/FluidInference/FluidAudio/issues/827).
 
+### A guard placed before an `await` is not a guard
+
+`start()` tests whether a capture is already running, then hits two suspension points
+(`manager.reset()`, `setPartialCallback`) before the state that test reads is actually set. This is
+a `final class`, not an actor, so nothing serialises it: two overlapping starts both clear the
+check and both call `installTap(onBus: 0)`. AVFAudio raises an **ObjC `NSException`** on the second
+tap of a bus, and Swift cannot catch that — it goes to `std::terminate` and the process is gone.
+There is no Swift error to handle, nothing is logged, and the faulting thread in the crash report
+is `com.apple.root.user-initiated-qos.cooperative`, nowhere near the code that called you. It needs
+a second start to land inside that window, so it presents as "voice crashes sometimes".
+
+The claim is now taken under the lock *before* the first `await`, and released in a `defer`.
+`teardownAudio()` clears `continuation` under that same lock, because an unlocked write there would
+race the very flag the claim depends on. Generalise it: in any `async` Swift, state you read to
+make a mutual-exclusion decision has to be *claimed* atomically before the first suspension point,
+not merely tested.
+
 ### `eouDetected` latches
 
 Only `reset()` clears it. Reuse a manager without resetting and the second turn reports

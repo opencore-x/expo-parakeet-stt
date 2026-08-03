@@ -238,6 +238,11 @@ final class ParakeetRecognizer {
     /// resume talking after it has latched.
     private var lastPartial = ""
     private var finished = false
+    /// Claimed by `start()` before its first `await`. `isRecording` reads `continuation`, which
+    /// isn't assigned until the AsyncStream is built — so on its own it leaves a window several
+    /// suspension points wide in which a second concurrent `start()` sails past the guard. See the
+    /// claim in `start()` for why that window is fatal rather than merely wasteful.
+    private var starting = false
 
     private var onPartial: ((String) -> Void)?
     private var onFinal: ((String, Bool) -> Void)?
@@ -339,7 +344,27 @@ final class ParakeetRecognizer {
         onError: @escaping (String) -> Void
     ) async throws {
         guard let manager else { throw RecognizerError.notPrepared }
-        if isRecording { return }
+
+        // Claim the capture atomically, before the first `await`. Testing `isRecording` here is not
+        // enough: it reads `continuation`, which is not assigned until the AsyncStream below, and
+        // `manager.reset()` / `setPartialCallback` suspend in between. This is a `final class`, not
+        // an actor, so nothing serialises it — two overlapping starts (a tap landing while your UI
+        // auto-restarts listening, say) both cleared the old guard and both reached `installTap`.
+        // AVFAudio raises an ObjC NSException on the second tap of a bus, and Swift cannot catch
+        // that: it goes straight to std::terminate. There is no Swift error to handle and the
+        // faulting thread in the crash log is the Swift cooperative pool, nowhere near your code.
+        lock.lock()
+        if starting || continuation != nil {
+            lock.unlock()
+            return
+        }
+        starting = true
+        lock.unlock()
+        defer {
+            lock.lock()
+            starting = false
+            lock.unlock()
+        }
 
         self.onPartial = onPartial
         self.onFinal = onFinal
@@ -383,6 +408,10 @@ final class ParakeetRecognizer {
             self.continuation = continuation
         }
 
+        // Belt and braces beside the claim above: removing a tap that was never installed is a
+        // no-op, so this costs nothing and makes a tap leaked by an aborted start recoverable
+        // instead of terminal for the process.
+        input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
             guard let self else { return }
             // The tap recycles its buffer, so anything handed downstream must be a copy or it
@@ -392,8 +421,15 @@ final class ParakeetRecognizer {
             }
         }
 
-        engine.prepare()
-        try engine.start()
+        do {
+            engine.prepare()
+            try engine.start()
+        } catch {
+            // `continuation` is live by now, so `isRecording` would stay true for the rest of the
+            // process and the mic would never open again — a dead button rather than a crash.
+            teardownAudio()
+            throw error
+        }
 
         consumeTask = Task { [weak self] in
             for await buffer in stream {
@@ -471,8 +507,15 @@ final class ParakeetRecognizer {
     private func teardownAudio() {
         engine.inputNode.removeTap(onBus: 0)
         if engine.isRunning { engine.stop() }
-        continuation?.finish()
+        // Cleared under the lock, because `isRecording` and the claim at the top of `start()` both
+        // read `continuation` under it — an unlocked write here would race the very flag that now
+        // decides whether a second `installTap` is allowed. `finish()` is called after unlocking
+        // so the consumer never wakes while we hold a non-recursive NSLock.
+        lock.lock()
+        let live = continuation
         continuation = nil
+        lock.unlock()
+        live?.finish()
         consumeTask?.cancel()
         consumeTask = nil
         deactivateSession()
