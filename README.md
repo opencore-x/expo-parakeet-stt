@@ -10,10 +10,13 @@ so it can tell you when the speaker stopped, rather than you guessing from a lou
 ```ts
 import ParakeetStt from 'expo-parakeet-stt';
 
-await ParakeetStt.prepare();                 // downloads ~450 MB once, then loads from cache
-ParakeetStt.addListener('onPartial', ({ text }) => setLive(text));
-ParakeetStt.addListener('onFinal', ({ text, endpointed }) => send(text));
-await ParakeetStt.start({ endpointing: true, pauseMs: 4000 });
+// Null on Android, and in an iOS build made before the module was added.
+if (ParakeetStt) {
+  await ParakeetStt.prepare();               // downloads ~450 MB once, then loads from cache
+  ParakeetStt.addListener('onPartial', ({ text }) => setLive(text));
+  ParakeetStt.addListener('onFinal', ({ text, endpointed }) => send(text));
+  await ParakeetStt.start({ endpointing: true, pauseMs: 4000 });
+}
 ```
 
 ## Status: reference implementation, not a maintained package
