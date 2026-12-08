@@ -1,4 +1,4 @@
-import { NativeModule, requireNativeModule } from 'expo';
+import { NativeModule, requireOptionalNativeModule } from 'expo';
 
 import type {
   ParakeetPrepareOptions,
@@ -32,6 +32,8 @@ declare class ParakeetSttModule extends NativeModule<ParakeetSttEvents> {
   clearModelCache(): Promise<void>;
 }
 
-export default requireNativeModule<ParakeetSttModule>('ParakeetStt');
+// Null where the binary has no such module (Android, or a build made before it was added). A
+// require that throws here is reported as fatal by Metro, even inside a caller's `try`.
+export default requireOptionalNativeModule<ParakeetSttModule>('ParakeetStt');
 
 export * from './src/ParakeetStt.types';
